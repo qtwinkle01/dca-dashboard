@@ -8,7 +8,7 @@
 <style>
   :root{
     --bg:#0f1115; --card:#181b22; --card2:#1f232c; --line:#2a2f3a;
-    --txt:#e8eaed; --muted:#9aa0aa; --green:#22c55e; --red:#ef4444; --blue:#3b82f6;
+    --txt:#e8eaed; --muted:#9aa0aa; --green:#22c55e; --red:#ef4444; --blue:#3b82f6; --amber:#f59e0b;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:var(--bg);color:var(--txt);font-family:-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif;padding:20px;max-width:1100px;margin:0 auto}
@@ -30,16 +30,24 @@
   .card .lbl{font-size:12px;color:var(--muted);margin-bottom:6px}
   .card .val{font-size:22px;font-weight:700}
   .card .val.sm{font-size:18px}
+  .card .note{font-size:11px;color:var(--muted);margin-top:4px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}
   .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:18px}
-  .panel h3{font-size:14px;font-weight:600;margin-bottom:12px}
+  .panel h3{font-size:14px;font-weight:600;margin-bottom:4px}
+  .panel .desc{font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.6}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{padding:8px 6px;text-align:right;border-bottom:1px solid var(--line)}
   th:first-child,td:first-child{text-align:left}
   th{color:var(--muted);font-weight:500;font-size:12px}
-  .pos{color:var(--green)} .neg{color:var(--red)}
+  .pos{color:var(--green)} .neg{color:var(--red)} .warn{color:var(--amber)}
   .tk{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
   canvas{max-height:300px}
+  .smin{width:64px;background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 6px;text-align:right;font-size:13px}
+  .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600}
+  .pill.ok{background:rgba(34,197,94,.15);color:var(--green)}
+  .pill.bad{background:rgba(239,68,68,.15);color:var(--red)}
+  .disc-row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;gap:10px;flex-wrap:wrap}
+  .disc-row .meta{color:var(--muted);font-size:12px}
   .form-row{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
   .fld{display:flex;flex-direction:column;gap:4px}
   .fld label{font-size:11px;color:var(--muted)}
@@ -73,7 +81,14 @@
     <div class="card"><div class="lbl">總投入成本</div><div class="val sm" id="cTotalCost">—</div></div>
     <div class="card"><div class="lbl">目前市值</div><div class="val sm" id="cTotalVal">—</div></div>
     <div class="card"><div class="lbl">未實現損益</div><div class="val sm" id="cPL">—</div></div>
-    <div class="card"><div class="lbl">總報酬率</div><div class="val" id="cRet">—</div></div>
+    <div class="card"><div class="lbl">XIRR 年化報酬<span style="cursor:help" title="資金加權年化報酬率，把每月分批投入的時間都算進去，是定期定額最正確的報酬指標">ⓘ</span></div><div class="val" id="cXirr">—</div><div class="note" id="cRetNote">簡單總報酬 —</div></div>
+  </div>
+
+  <!-- A 紀律儀表 -->
+  <div class="panel">
+    <h3>紀律儀表</h3>
+    <div class="desc">定期定額的核心是持續、不中斷。下方顯示每檔最近扣款狀態，自動標出中斷。</div>
+    <div id="discBody"></div>
   </div>
 
   <div class="panel">
@@ -92,9 +107,49 @@
     <div class="panel"><h3>平均成本 vs 現價</h3><canvas id="barCost"></canvas></div>
   </div>
 
+  <!-- E 穿透曝險 -->
+  <div class="panel">
+    <h3>穿透曝險（真實國別）</h3>
+    <div class="desc">把每檔 ETF 依官方公布的國家權重拆解後加總，看你「真正」的國別分布。VT 成分取自 ETFdb（標註日期），可在下方更新。</div>
+    <div class="grid2" style="margin-bottom:0">
+      <canvas id="ltPie"></canvas>
+      <div id="ltNote" style="font-size:13px;line-height:1.8;align-self:center"></div>
+    </div>
+    <details style="margin-top:12px">
+      <summary style="cursor:pointer;font-size:12px;color:var(--muted)">更新 ETF 國家成分（進階）</summary>
+      <textarea id="compBox" placeholder='貼上 JSON，例如 {"VT":{"US":58.8,"Japan":5.6,"China":2.5,"Other":33.1}}（權重會自動標準化）'></textarea>
+      <div class="form-row" style="margin-top:8px"><button class="ghost" onclick="saveComp()">套用成分</button><button class="ghost" onclick="resetComp()">還原內建</button></div>
+    </details>
+  </div>
+
   <div class="panel">
     <h3>定期定額歷史走勢（每月投入 vs 累計投入）</h3>
     <canvas id="lineHist"></canvas>
+  </div>
+
+  <!-- F 再平衡 -->
+  <div class="panel">
+    <h3>再平衡偏離與新資金建議</h3>
+    <div class="desc">設定每檔目標比重（%），下方顯示目前偏離，並算出「下一筆新資金」該怎麼分配，靠加碼把比重拉回目標（不需賣出）。</div>
+    <table id="rebalTbl">
+      <thead><tr><th>標的</th><th>目前佔比</th><th>目標佔比</th><th>偏離</th><th>建議加碼</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="form-row" style="margin-top:12px">
+      <div class="fld"><label>下一筆新資金（$）</label><input id="contribAmt" class="short" type="number" step="50" value="700"></div>
+      <button class="ghost" onclick="saveContrib()">套用</button>
+      <span id="rebalWarn" class="warn" style="font-size:12px;align-self:center"></span>
+    </div>
+  </div>
+
+  <!-- D 費用率 -->
+  <div class="panel">
+    <h3>費用率與年度成本</h3>
+    <div class="desc">內建各 ETF 費用率（可自行修改），依目前市值估算你每年實際被收取的管理費。長期下來費用會明顯侵蝕報酬。</div>
+    <table id="feeTbl">
+      <thead><tr><th>標的</th><th>市值</th><th>費用率(%)</th><th>年度費用</th></tr></thead>
+      <tbody></tbody>
+    </table>
   </div>
 
   <div class="panel">
@@ -124,25 +179,45 @@
     <div class="foot">資料只存在這台裝置的瀏覽器，不會上傳。每月新增買單後，記得「匯出 positions.json」覆蓋電腦資料夾內同名檔案，雲端的每月自動快照才會跟著更新。</div>
   </div>
 
-  <div class="foot">現價由 Finnhub 即時抓取。API key 與庫存資料僅存在你本機瀏覽器，原始碼不含任何個人數字。本頁僅供個人追蹤參考，非投資建議。</div>
+  <div class="foot">現價由 Finnhub 即時抓取。費用率與穿透成分為內建估算值，可能與最新數據略有出入。本頁僅供個人追蹤參考，非投資建議。</div>
 
 <script>
 // 公開佈署版：不內建任何個人持股，資料一律由使用者匯入並存在 localStorage
 const SEED = [];
 const FIXED_COLORS={VOO:"#3b82f6",VT:"#22c55e",MCHI:"#f59e0b"};
 const PALETTE=["#a855f7","#ec4899","#14b8a6","#eab308","#f97316","#06b6d4","#84cc16"];
+// 內建費用率(%)與地區成分(估算)；未知標的會以預設處理
+const DEFAULT_ER={VOO:0.03,VT:0.06,MCHI:0.59,VTI:0.03,QQQ:0.20,QQQM:0.15,SCHD:0.06,VXUS:0.05,BND:0.03};
+const CLABEL={US:"美國",China:"中國",Japan:"日本",Taiwan:"台灣",UK:"英國",Canada:"加拿大",Korea:"南韓",Switzerland:"瑞士",Germany:"德國",France:"法國",India:"印度",Australia:"澳洲",Netherlands:"荷蘭",Other:"其他"};
+// 各 ETF 國家權重(%)。VT 來源 ETFdb 2026/06/30；VOO=標普500、MCHI=MSCI 中國
+const COMPOSITION={
+  VOO:{US:100}, VTI:{US:100}, QQQ:{US:100}, QQQM:{US:100}, SCHD:{US:100},
+  MCHI:{China:100},
+  VT:{US:58.84,Japan:5.6,Taiwan:3.21,UK:3.14,Canada:2.88,Korea:2.73,China:2.46,Switzerland:2.17,Germany:1.74,France:1.73,India:1.58,Australia:1.53,Netherlands:1.31,Other:11.08},
+};
+const COMP_NOTE="VT 國家成分：ETFdb 2026/06/30；VOO=標普500（美國）、MCHI=MSCI 中國";
+const CPAL=["#3b82f6","#ef4444","#22c55e","#f59e0b","#a855f7","#ec4899","#14b8a6","#eab308","#f97316","#06b6d4","#84cc16","#64748b"];
 
 let userTX = JSON.parse(localStorage.getItem("user_tx")||"[]");
 let prices = JSON.parse(localStorage.getItem("last_prices")||"{}");
+let erOverride = JSON.parse(localStorage.getItem("er")||"{}");
+let target = JSON.parse(localStorage.getItem("target")||"{}");
+let compOverride = JSON.parse(localStorage.getItem("comp")||"null");
 let charts={};
 
 function allTX(){return SEED.concat(userTX);}
 function tickers(){return [...new Set(allTX().map(x=>x[1]))];}
 function colorOf(t){if(FIXED_COLORS[t])return FIXED_COLORS[t];const o=tickers().filter(x=>!FIXED_COLORS[x]);return PALETTE[o.indexOf(t)%PALETTE.length];}
 function positions(){const p={};tickers().forEach(t=>p[t]={sh:0,cost:0});allTX().forEach(([m,t,s,pr])=>{p[t].sh+=s;p[t].cost+=s*pr;});Object.keys(p).forEach(t=>p[t].avg=p[t].cost/p[t].sh);return p;}
+function erOf(t){return (t in erOverride)?erOverride[t]:(DEFAULT_ER[t]??0);}
 
 const fmt=(n,d=2)=>(n||0).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
 const usd=(n)=>"$"+fmt(n);
+
+// ---- 月份工具 ----
+function mIdx(m){const[y,mo]=m.split("-").map(Number);return y*12+(mo-1);}
+function mDiff(a,b){return mIdx(a)-mIdx(b);}
+function mStr(idx){const y=Math.floor(idx/12),mo=idx%12+1;return y+"-"+String(mo).padStart(2,"0");}
 
 function saveKey(){const k=document.getElementById("key").value.trim();if(k)localStorage.setItem("finnhub_key",k);loadPrices();}
 
@@ -175,6 +250,7 @@ function addTx(){
 }
 function delTx(i){userTX.splice(i,1);saveTX();render();}
 function saveTX(){localStorage.setItem("user_tx",JSON.stringify(userTX));}
+function saveContrib(){render();}
 
 function renderAdded(){
   const wrap=document.getElementById("addedWrap"),body=document.getElementById("addedBody");
@@ -198,6 +274,141 @@ function ingest(d){
 function importFile(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{ingest(JSON.parse(r.result));}catch(err){alert("檔案格式錯誤")}};r.readAsText(f);}
 function importPaste(){const v=document.getElementById("pasteBox").value.trim();if(!v)return;try{ingest(JSON.parse(v));document.getElementById("pasteBox").value="";}catch(err){alert("JSON 格式錯誤")}}
 
+// ---- B XIRR ----
+function xirr(cf){ // cf: [{t:Date, amt}]
+  if(cf.length<2)return null;
+  const t0=cf[0].t.getTime();
+  const yr=ms=>(ms-t0)/(365*24*3600*1000);
+  let rate=0.1;
+  for(let i=0;i<200;i++){
+    let f=0,df=0;
+    for(const c of cf){const y=yr(c.t.getTime());const d=Math.pow(1+rate,y);f+=c.amt/d;df+=-y*c.amt/(d*(1+rate));}
+    if(Math.abs(df)<1e-12)break;
+    const nr=rate-f/df;
+    if(!isFinite(nr))return null;
+    if(Math.abs(nr-rate)<1e-8){rate=nr;break;}
+    rate=nr;
+  }
+  return (rate>-0.9999&&rate<100)?rate:null;
+}
+
+// ---- A 紀律 ----
+function renderDiscipline(tks){
+  const body=document.getElementById("discBody");
+  if(!tks.length){body.innerHTML='<div class="meta" style="color:var(--muted);font-size:13px">尚無資料</div>';return;}
+  const months=allTX().map(x=>x[0]);
+  const globalLast=mStr(Math.max(...months.map(mIdx)));
+  body.innerHTML="";
+  tks.forEach(t=>{
+    const tm=allTX().filter(x=>x[1]===t).map(x=>x[0]);
+    const last=mStr(Math.max(...tm.map(mIdx)));
+    const first=mStr(Math.min(...tm.map(mIdx)));
+    const set=new Set(tm.map(mIdx));
+    // 連續扣款：從該檔最後一筆往前連續月數
+    let streak=0,idx=mIdx(last);while(set.has(idx)){streak++;idx--;}
+    const missed=mDiff(globalLast,last);
+    const pill=missed>0?`<span class="pill bad">已中斷 ${missed} 個月</span>`:`<span class="pill ok">持續中</span>`;
+    body.insertAdjacentHTML("beforeend",
+      `<div class="disc-row">
+        <div><span class="tk" style="background:${colorOf(t)}"></span><b>${t}</b> ${pill}</div>
+        <div class="meta">連續扣款 ${streak} 個月 · 最後扣款 ${last}${missed>0?`（最新月份 ${globalLast}）`:""}</div>
+      </div>`);
+  });
+}
+
+// ---- D 費用 ----
+function renderFees(pos,tks,hasAll){
+  const tb=document.querySelector("#feeTbl tbody");tb.innerHTML="";
+  if(!tks.length){return;}
+  let totVal=0,totFee=0;
+  tks.forEach(t=>{
+    const val=hasAll?pos[t].sh*prices[t]:pos[t].cost;
+    const er=erOf(t);const fee=val*er/100;totVal+=val;totFee+=fee;
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td><span class="tk" style="background:${colorOf(t)}"></span>${t}</td>
+       <td>${usd(val)}</td>
+       <td><input class="smin" data-er="${t}" value="${er}"></td>
+       <td>${usd(fee)}</td></tr>`);
+  });
+  const wer=totVal?totFee/totVal*100:0;
+  tb.insertAdjacentHTML("beforeend",
+    `<tr><td><b>合計</b></td><td><b>${usd(totVal)}</b></td><td><b>${fmt(wer,3)}%</b></td><td><b>${usd(totFee)}/年</b></td></tr>`);
+  document.querySelectorAll('#feeTbl input[data-er]').forEach(inp=>inp.addEventListener("change",e=>{
+    const v=parseFloat(e.target.value);erOverride[e.target.dataset.er]=isFinite(v)?v:0;localStorage.setItem("er",JSON.stringify(erOverride));render();}));
+}
+
+// ---- E 穿透曝險（真實國別）----
+function compMap(){return compOverride||COMPOSITION;}
+function saveComp(){const v=document.getElementById("compBox").value.trim();if(!v)return;try{compOverride=JSON.parse(v);localStorage.setItem("comp",JSON.stringify(compOverride));document.getElementById("compBox").value="";render();}catch(e){alert("JSON 格式錯誤")}}
+function resetComp(){compOverride=null;localStorage.removeItem("comp");render();}
+function renderLookthrough(pos,tks,hasAll){
+  const note=document.getElementById("ltNote");
+  if(!tks.length){note.innerHTML="";if(charts.ltPie){charts.ltPie.destroy();delete charts.ltPie;}return;}
+  const CM=compMap();const byC={};let total=0;const unknown=[];
+  tks.forEach(t=>{
+    const val=hasAll?pos[t].sh*prices[t]:pos[t].cost;total+=val;
+    const comp=CM[t];
+    if(!comp){unknown.push(t);byC["其他"]=(byC["其他"]||0)+val;return;}
+    const wsum=Object.values(comp).reduce((a,b)=>a+b,0)||100;
+    for(const[c,w]of Object.entries(comp)){const lbl=CLABEL[c]||c;byC[lbl]=(byC[lbl]||0)+val*w/wsum;}
+  });
+  let entries=Object.entries(byC).sort((a,b)=>b[1]-a[1]);
+  const TOPN=9;
+  if(entries.length>TOPN+1){
+    const top=entries.slice(0,TOPN);
+    const rest=entries.slice(TOPN).reduce((s,e)=>s+e[1],0);
+    const ex=top.find(e=>e[0]==="其他");
+    if(ex)ex[1]+=rest;else top.push(["其他",rest]);
+    entries=top.sort((a,b)=>b[1]-a[1]);
+  }
+  mkChart("ltPie","doughnut",{labels:entries.map(e=>e[0]),
+    datasets:[{data:entries.map(e=>e[1]),backgroundColor:entries.map((e,i)=>CPAL[i%CPAL.length]),borderColor:"#181b22",borderWidth:2}]},
+    {plugins:{legend:{position:"right",labels:{color:"#e8eaed",font:{size:11},boxWidth:10}}}});
+  const pct=v=>total?fmt(v/total*100,1)+"%":"—";
+  let html=entries.map(e=>`${e[0]} <b>${pct(e[1])}</b>`).join("、")+"。";
+  const hasVT=tks.includes("VT");
+  if(hasVT&&(tks.includes("VOO")||tks.includes("VTI")))
+    html+=`<br><span class="warn">⚠ VT 已含美國，和 VOO 重疊——美國實際曝險比帳面更集中。</span>`;
+  if(hasVT&&tks.includes("MCHI"))
+    html+=`<br><span class="warn">⚠ VT 也含中國，和 MCHI 部分重疊。</span>`;
+  html+=`<br><span style="color:var(--muted);font-size:11px">${COMP_NOTE}</span>`;
+  if(unknown.length)html+=`<br><span style="color:var(--muted);font-size:11px">（${unknown.join("、")} 無內建成分，暫歸其他）</span>`;
+  note.innerHTML=html;
+}
+
+// ---- F 再平衡 ----
+function renderRebalance(pos,tks,hasAll){
+  const tb=document.querySelector("#rebalTbl tbody");tb.innerHTML="";
+  const warn=document.getElementById("rebalWarn");
+  if(!tks.length||!hasAll){tb.innerHTML='<tr><td colspan="5" style="color:var(--muted)">輸入 API key、取得現價後顯示</td></tr>';warn.textContent="";return;}
+  const vals={};let total=0;tks.forEach(t=>{vals[t]=pos[t].sh*prices[t];total+=vals[t];});
+  const contrib=parseFloat(document.getElementById("contribAmt").value)||0;
+  // 目標：未設定者用目前佔比當預設
+  let tgtSum=0;tks.forEach(t=>{tgtSum+=(t in target?target[t]:0);});
+  const useDefault=tgtSum===0;
+  const tgt={};tks.forEach(t=>{tgt[t]=useDefault?(total?vals[t]/total*100:0):(target[t]||0);});
+  const sumT=tks.reduce((s,t)=>s+tgt[t],0)||1;
+  // 加碼建議：依「目標金額 - 現值」的缺口比例分配 contrib
+  const newTotal=total+contrib;
+  const deficit={};let defSum=0;
+  tks.forEach(t=>{const d=Math.max(0,newTotal*(tgt[t]/sumT)/100-vals[t]);deficit[t]=d;defSum+=d;});
+  tks.forEach(t=>{
+    const cur=total?vals[t]/total*100:0;
+    const drift=cur-tgt[t];
+    const add=defSum?contrib*deficit[t]/defSum:0;
+    const dcls=Math.abs(drift)<1?"":(drift>0?"neg":"pos");
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td><span class="tk" style="background:${colorOf(t)}"></span>${t}</td>
+       <td>${fmt(cur,1)}%</td>
+       <td><input class="smin" data-tgt="${t}" value="${fmt(tgt[t],1)}">%</td>
+       <td class="${dcls}">${drift>=0?"+":""}${fmt(drift,1)}%</td>
+       <td>${add>0?usd(add):"$0"}</td></tr>`);
+  });
+  document.querySelectorAll('#rebalTbl input[data-tgt]').forEach(inp=>inp.addEventListener("change",e=>{
+    const v=parseFloat(e.target.value);target[e.target.dataset.tgt]=isFinite(v)?v:0;localStorage.setItem("target",JSON.stringify(target));render();}));
+  warn.textContent = Math.abs(sumT-100)>0.5 ? `目標合計 ${fmt(sumT,1)}%（建議湊成 100%）` : "";
+}
+
 function render(){
   const pos=positions(),tks=tickers();
   document.getElementById("emptyBox").style.display=tks.length?"none":"block";
@@ -210,7 +421,7 @@ function render(){
     tb.insertAdjacentHTML("beforeend",`<tr>
       <td><span class="tk" style="background:${colorOf(t)}"></span>${t}</td>
       <td>${fmt(pos[t].sh,3)}</td><td>${usd(pos[t].avg)}</td>
-      <td>${p?usd(p):'<input data-t="'+t+'" style="width:70px;background:#1f232c;border:1px solid #2a2f3a;color:#e8eaed;border-radius:6px;padding:3px;text-align:right" placeholder="手動">'}</td>
+      <td>${p?usd(p):'<input data-t="'+t+'" class="smin" placeholder="手動">'}</td>
       <td>${p?usd(val):"—"}</td>
       <td class="${p?cls:''}">${p?(pl>=0?"+":"")+usd(pl):"—"}</td>
       <td class="${p?cls:''}">${p?(ret>=0?"+":"")+fmt(ret)+"%":"—"}</td></tr>`);
@@ -221,17 +432,32 @@ function render(){
   const hasAll=tks.length&&tks.every(t=>prices[t]);
   document.getElementById("cTotalVal").textContent=hasAll?usd(totVal):"—";
   const pl=totVal-totCost,ret=totCost?pl/totCost*100:0;
-  const plEl=document.getElementById("cPL"),retEl=document.getElementById("cRet");
-  if(hasAll){plEl.textContent=(pl>=0?"+":"")+usd(pl);plEl.className="val sm "+(pl>=0?"pos":"neg");
-    retEl.textContent=(ret>=0?"+":"")+fmt(ret)+"%";retEl.className="val "+(ret>=0?"pos":"neg");}
-  else{plEl.textContent="—";plEl.className="val sm";retEl.textContent="—";retEl.className="val";}
+  const plEl=document.getElementById("cPL");
+  if(hasAll){plEl.textContent=(pl>=0?"+":"")+usd(pl);plEl.className="val sm "+(pl>=0?"pos":"neg");}
+  else{plEl.textContent="—";plEl.className="val sm";}
 
+  // XIRR
+  const xEl=document.getElementById("cXirr"),noteEl=document.getElementById("cRetNote");
+  if(hasAll){
+    const cf=allTX().map(([m,t,s,pr])=>{const[y,mo]=m.split("-").map(Number);return{t:new Date(y,mo-1,1),amt:-(s*pr)};});
+    cf.push({t:new Date(),amt:totVal});
+    cf.sort((a,b)=>a.t-b.t);
+    const r=xirr(cf);
+    xEl.textContent=r!=null?(r>=0?"+":"")+fmt(r*100,1)+"%":"—";
+    xEl.className="val "+(r>=0?"pos":"neg");
+    noteEl.textContent="簡單總報酬 "+(ret>=0?"+":"")+fmt(ret)+"%";
+  }else{xEl.textContent="—";xEl.className="val";noteEl.textContent="簡單總報酬 —";}
+
+  renderDiscipline(tks);
   drawCharts(hasAll,pos,tks);
+  renderLookthrough(pos,tks,hasAll);
+  renderRebalance(pos,tks,hasAll);
+  renderFees(pos,tks,hasAll);
   renderAdded();
 }
 
 function drawCharts(hasAll,pos,tks){
-  if(!tks.length){Object.values(charts).forEach(c=>c.destroy());charts={};return;}
+  if(!tks.length){["pie","barCost","lineHist"].forEach(id=>{if(charts[id]){charts[id].destroy();delete charts[id];}});return;}
   mkChart("pie","doughnut",{labels:tks,datasets:[{data:tks.map(t=>hasAll?pos[t].sh*prices[t]:pos[t].cost),backgroundColor:tks.map(colorOf),borderColor:"#181b22",borderWidth:2}]},{plugins:{legend:{labels:{color:"#e8eaed"}}}});
   mkChart("barCost","bar",{labels:tks,datasets:[
     {label:"平均成本",data:tks.map(t=>pos[t].avg),backgroundColor:"#64748b"},
