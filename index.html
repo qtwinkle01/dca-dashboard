@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>定期定額 Live Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --card:#181b22; --card2:#1f232c; --line:#2a2f3a;
+    --txt:#e8eaed; --muted:#9aa0aa; --green:#22c55e; --red:#ef4444; --blue:#3b82f6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif;padding:20px;max-width:1100px;margin:0 auto}
+  h1{font-size:22px;font-weight:700;margin-bottom:2px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:18px}
+  .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+  .bar input{background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:13px}
+  #key{flex:1;min-width:180px}
+  button{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer}
+  button:hover{opacity:.9}
+  button.ghost{background:var(--card2);border:1px solid var(--line);color:var(--txt)}
+  .bar .hint{font-size:12px;color:var(--muted)}
+  .bar a{color:var(--blue);text-decoration:none}
+  #status{font-size:12px;color:var(--muted);margin-bottom:14px;min-height:16px}
+  .empty{background:#1e2530;border:1px solid #2e3a4a;border-radius:12px;padding:16px;margin-bottom:18px;font-size:13px;line-height:1.7}
+  .empty b{color:#fff}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card .lbl{font-size:12px;color:var(--muted);margin-bottom:6px}
+  .card .val{font-size:22px;font-weight:700}
+  .card .val.sm{font-size:18px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:18px}
+  .panel h3{font-size:14px;font-weight:600;margin-bottom:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 6px;text-align:right;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:500;font-size:12px}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .tk{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  canvas{max-height:300px}
+  .form-row{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+  .fld{display:flex;flex-direction:column;gap:4px}
+  .fld label{font-size:11px;color:var(--muted)}
+  .fld input{background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:13px;width:120px}
+  .fld input.short{width:90px}
+  textarea{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:12px;font-family:monospace;min-height:70px;margin-top:8px}
+  .del{background:transparent;color:var(--red);border:0;cursor:pointer;font-size:12px;padding:2px 6px}
+  .added td{font-size:12px}
+  .foot{color:var(--muted);font-size:11px;text-align:center;margin-top:6px;line-height:1.6}
+  @media(max-width:760px){.cards{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}.fld input,.fld input.short{width:100%}.fld{flex:1;min-width:120px}}
+</style>
+</head>
+<body>
+  <h1>定期定額 Live Dashboard</h1>
+  <div class="sub">每月定期定額 · 即時報價 by Finnhub</div>
+
+  <div class="bar">
+    <input id="key" type="password" placeholder="貼上 Finnhub API key（免費，只需一次）">
+    <button onclick="saveKey()">儲存並更新</button>
+    <button class="ghost" onclick="loadPrices()">重新整理報價</button>
+    <span class="hint">沒有 key？到 <a href="https://finnhub.io/register" target="_blank">finnhub.io</a> 免費註冊</span>
+  </div>
+  <div id="status"></div>
+
+  <div id="emptyBox" class="empty" style="display:none">
+    <b>這台裝置還沒有庫存資料。</b><br>
+    第一次使用請在最下方「資料管理」匯入你的 <code>positions.json</code> 備份（或貼上 JSON），之後就會記在這台裝置的瀏覽器裡。也可以直接用下方「新增交易」一筆筆建立。
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="lbl">總投入成本</div><div class="val sm" id="cTotalCost">—</div></div>
+    <div class="card"><div class="lbl">目前市值</div><div class="val sm" id="cTotalVal">—</div></div>
+    <div class="card"><div class="lbl">未實現損益</div><div class="val sm" id="cPL">—</div></div>
+    <div class="card"><div class="lbl">總報酬率</div><div class="val" id="cRet">—</div></div>
+  </div>
+
+  <div class="panel">
+    <h3>持股明細（成本 vs 現價）</h3>
+    <table id="tbl">
+      <thead><tr>
+        <th>標的</th><th>股數</th><th>平均成本</th><th>現價</th>
+        <th>市值</th><th>未實現損益</th><th>報酬率</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="grid2">
+    <div class="panel"><h3>資產配置（依市值）</h3><canvas id="pie"></canvas></div>
+    <div class="panel"><h3>平均成本 vs 現價</h3><canvas id="barCost"></canvas></div>
+  </div>
+
+  <div class="panel">
+    <h3>定期定額歷史走勢（每月投入 vs 累計投入）</h3>
+    <canvas id="lineHist"></canvas>
+  </div>
+
+  <div class="panel">
+    <h3>新增交易（每月對帳後在此填入）</h3>
+    <div class="form-row">
+      <div class="fld"><label>月份</label><input id="fMonth" type="month" class="short"></div>
+      <div class="fld"><label>標的代號</label><input id="fTicker" class="short" placeholder="如 VOO、QQQM"></div>
+      <div class="fld"><label>股數</label><input id="fShares" class="short" type="number" step="0.001" placeholder="0.46"></div>
+      <div class="fld"><label>買進單價</label><input id="fPrice" class="short" type="number" step="0.01" placeholder="604.94"></div>
+      <button onclick="addTx()">＋ 新增</button>
+    </div>
+    <div id="addedWrap" style="display:none">
+      <table><thead><tr><th>月份</th><th>標的</th><th>股數</th><th>單價</th><th></th></tr></thead>
+      <tbody id="addedBody"></tbody></table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3>資料管理（備份 / 還原）</h3>
+    <div class="form-row">
+      <button class="ghost" onclick="exportJson()">匯出 positions.json</button>
+      <button class="ghost" onclick="document.getElementById('imp').click()">匯入檔案</button>
+      <input id="imp" type="file" accept=".json" style="display:none" onchange="importFile(event)">
+    </div>
+    <textarea id="pasteBox" placeholder="或在此貼上 positions.json 內容後按下方按鈕（手機方便用）"></textarea>
+    <div class="form-row" style="margin-top:8px"><button class="ghost" onclick="importPaste()">匯入貼上的 JSON</button></div>
+    <div class="foot">資料只存在這台裝置的瀏覽器，不會上傳。每月新增買單後，記得「匯出 positions.json」覆蓋電腦資料夾內同名檔案，雲端的每月自動快照才會跟著更新。</div>
+  </div>
+
+  <div class="foot">現價由 Finnhub 即時抓取。API key 與庫存資料僅存在你本機瀏覽器，原始碼不含任何個人數字。本頁僅供個人追蹤參考，非投資建議。</div>
+
+<script>
+// 公開佈署版：不內建任何個人持股，資料一律由使用者匯入並存在 localStorage
+const SEED = [];
+const FIXED_COLORS={VOO:"#3b82f6",VT:"#22c55e",MCHI:"#f59e0b"};
+const PALETTE=["#a855f7","#ec4899","#14b8a6","#eab308","#f97316","#06b6d4","#84cc16"];
+
+let userTX = JSON.parse(localStorage.getItem("user_tx")||"[]");
+let prices = JSON.parse(localStorage.getItem("last_prices")||"{}");
+let charts={};
+
+function allTX(){return SEED.concat(userTX);}
+function tickers(){return [...new Set(allTX().map(x=>x[1]))];}
+function colorOf(t){if(FIXED_COLORS[t])return FIXED_COLORS[t];const o=tickers().filter(x=>!FIXED_COLORS[x]);return PALETTE[o.indexOf(t)%PALETTE.length];}
+function positions(){const p={};tickers().forEach(t=>p[t]={sh:0,cost:0});allTX().forEach(([m,t,s,pr])=>{p[t].sh+=s;p[t].cost+=s*pr;});Object.keys(p).forEach(t=>p[t].avg=p[t].cost/p[t].sh);return p;}
+
+const fmt=(n,d=2)=>(n||0).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const usd=(n)=>"$"+fmt(n);
+
+function saveKey(){const k=document.getElementById("key").value.trim();if(k)localStorage.setItem("finnhub_key",k);loadPrices();}
+
+async function loadPrices(){
+  const k=localStorage.getItem("finnhub_key");
+  if(!k){document.getElementById("status").textContent="尚未輸入 API key（現價欄可手動填）。";render();return;}
+  if(!tickers().length){render();return;}
+  document.getElementById("status").textContent="抓取即時報價中…";
+  try{
+    for(const t of tickers()){
+      const r=await fetch(`https://finnhub.io/api/v1/quote?symbol=${t}&token=${k}`);
+      const j=await r.json();
+      if(j&&j.c)prices[t]=j.c;
+    }
+    localStorage.setItem("last_prices",JSON.stringify(prices));
+    document.getElementById("status").textContent="報價更新於 "+new Date().toLocaleString("zh-TW");
+  }catch(e){document.getElementById("status").textContent="抓取失敗："+e.message;}
+  render();
+}
+
+function addTx(){
+  const m=document.getElementById("fMonth").value;
+  const t=document.getElementById("fTicker").value.trim().toUpperCase();
+  const s=parseFloat(document.getElementById("fShares").value);
+  const p=parseFloat(document.getElementById("fPrice").value);
+  if(!m||!t||!s||!p){alert("請完整填寫月份、標的、股數、單價");return;}
+  userTX.push([m,t,s,p]);saveTX();
+  document.getElementById("fShares").value="";document.getElementById("fPrice").value="";
+  loadPrices();
+}
+function delTx(i){userTX.splice(i,1);saveTX();render();}
+function saveTX(){localStorage.setItem("user_tx",JSON.stringify(userTX));}
+
+function renderAdded(){
+  const wrap=document.getElementById("addedWrap"),body=document.getElementById("addedBody");
+  if(!userTX.length){wrap.style.display="none";return;}
+  wrap.style.display="block";body.innerHTML="";
+  userTX.slice().reverse().forEach((x)=>{const i=userTX.indexOf(x);body.insertAdjacentHTML("beforeend",
+    `<tr class="added"><td>${x[0]}</td><td>${x[1]}</td><td>${fmt(x[2],3)}</td><td>${usd(x[3])}</td><td><button class="del" onclick="delTx(${i})">刪除</button></td></tr>`);});
+}
+
+function exportJson(){
+  const pos=positions();
+  const data={generated:new Date().toISOString(),holdings:Object.fromEntries(tickers().map(t=>[t,{shares:+pos[t].sh.toFixed(4),avg_cost:+pos[t].avg.toFixed(4),cost:+pos[t].cost.toFixed(2)}])),transactions:allTX()};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="positions.json";a.click();
+}
+function ingest(d){
+  if(!d||!Array.isArray(d.transactions)){alert("找不到 transactions 欄位，格式錯誤");return;}
+  userTX=d.transactions.slice();saveTX();loadPrices();
+  document.getElementById("status").textContent="已匯入 "+userTX.length+" 筆交易。";
+}
+function importFile(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{ingest(JSON.parse(r.result));}catch(err){alert("檔案格式錯誤")}};r.readAsText(f);}
+function importPaste(){const v=document.getElementById("pasteBox").value.trim();if(!v)return;try{ingest(JSON.parse(v));document.getElementById("pasteBox").value="";}catch(err){alert("JSON 格式錯誤")}}
+
+function render(){
+  const pos=positions(),tks=tickers();
+  document.getElementById("emptyBox").style.display=tks.length?"none":"block";
+  let totCost=0,totVal=0;
+  const tb=document.querySelector("#tbl tbody");tb.innerHTML="";
+  tks.forEach(t=>{
+    const p=prices[t],val=p?pos[t].sh*p:0;
+    totCost+=pos[t].cost;totVal+=val;
+    const pl=val-pos[t].cost,ret=pos[t].cost?pl/pos[t].cost*100:0,cls=pl>=0?"pos":"neg";
+    tb.insertAdjacentHTML("beforeend",`<tr>
+      <td><span class="tk" style="background:${colorOf(t)}"></span>${t}</td>
+      <td>${fmt(pos[t].sh,3)}</td><td>${usd(pos[t].avg)}</td>
+      <td>${p?usd(p):'<input data-t="'+t+'" style="width:70px;background:#1f232c;border:1px solid #2a2f3a;color:#e8eaed;border-radius:6px;padding:3px;text-align:right" placeholder="手動">'}</td>
+      <td>${p?usd(val):"—"}</td>
+      <td class="${p?cls:''}">${p?(pl>=0?"+":"")+usd(pl):"—"}</td>
+      <td class="${p?cls:''}">${p?(ret>=0?"+":"")+fmt(ret)+"%":"—"}</td></tr>`);
+  });
+  document.querySelectorAll('#tbl input[data-t]').forEach(inp=>inp.addEventListener("change",e=>{prices[e.target.dataset.t]=parseFloat(e.target.value)||0;localStorage.setItem("last_prices",JSON.stringify(prices));render();}));
+
+  document.getElementById("cTotalCost").textContent=tks.length?usd(totCost):"—";
+  const hasAll=tks.length&&tks.every(t=>prices[t]);
+  document.getElementById("cTotalVal").textContent=hasAll?usd(totVal):"—";
+  const pl=totVal-totCost,ret=totCost?pl/totCost*100:0;
+  const plEl=document.getElementById("cPL"),retEl=document.getElementById("cRet");
+  if(hasAll){plEl.textContent=(pl>=0?"+":"")+usd(pl);plEl.className="val sm "+(pl>=0?"pos":"neg");
+    retEl.textContent=(ret>=0?"+":"")+fmt(ret)+"%";retEl.className="val "+(ret>=0?"pos":"neg");}
+  else{plEl.textContent="—";plEl.className="val sm";retEl.textContent="—";retEl.className="val";}
+
+  drawCharts(hasAll,pos,tks);
+  renderAdded();
+}
+
+function drawCharts(hasAll,pos,tks){
+  if(!tks.length){Object.values(charts).forEach(c=>c.destroy());charts={};return;}
+  mkChart("pie","doughnut",{labels:tks,datasets:[{data:tks.map(t=>hasAll?pos[t].sh*prices[t]:pos[t].cost),backgroundColor:tks.map(colorOf),borderColor:"#181b22",borderWidth:2}]},{plugins:{legend:{labels:{color:"#e8eaed"}}}});
+  mkChart("barCost","bar",{labels:tks,datasets:[
+    {label:"平均成本",data:tks.map(t=>pos[t].avg),backgroundColor:"#64748b"},
+    {label:"現價",data:tks.map(t=>prices[t]||0),backgroundColor:tks.map(colorOf)}]},
+    {scales:ax(),plugins:{legend:{labels:{color:"#e8eaed"}}}});
+  const months=[...new Set(allTX().map(x=>x[0]))].sort();
+  const monthly=months.map(m=>allTX().filter(x=>x[0]===m).reduce((s,x)=>s+x[2]*x[3],0));
+  let c=0;const cum=monthly.map(v=>c+=v);
+  mkChart("lineHist","bar",{labels:months,datasets:[
+    {type:"bar",label:"每月投入",data:monthly,backgroundColor:"#3b82f6",yAxisID:"y"},
+    {type:"line",label:"累計投入",data:cum,borderColor:"#22c55e",backgroundColor:"transparent",yAxisID:"y1",tension:.3}]},
+    {scales:{x:{ticks:{color:"#9aa0aa"},grid:{color:"#2a2f3a"}},y:{position:"left",ticks:{color:"#9aa0aa"},grid:{color:"#2a2f3a"}},y1:{position:"right",ticks:{color:"#9aa0aa"},grid:{display:false}}},plugins:{legend:{labels:{color:"#e8eaed"}}}});
+}
+function ax(){return{x:{ticks:{color:"#9aa0aa"},grid:{color:"#2a2f3a"}},y:{ticks:{color:"#9aa0aa"},grid:{color:"#2a2f3a"}}};}
+function mkChart(id,type,data,opts){if(charts[id])charts[id].destroy();charts[id]=new Chart(document.getElementById(id),{type,data,options:Object.assign({responsive:true,maintainAspectRatio:false},opts)});}
+
+(function init(){
+  const k=localStorage.getItem("finnhub_key");
+  if(k)document.getElementById("key").value=k;
+  render();
+  if(k)loadPrices();
+})();
+</script>
+</body>
+</html>
